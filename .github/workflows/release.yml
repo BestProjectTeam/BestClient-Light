@@ -2,7 +2,7 @@ name: Release Assets
 
 # Flow:
 #   1. git tag build-1.5 && git push origin build-1.5
-#   2. Actions builds desktop packages and an Android APK, then creates a DRAFT release
+#   2. Actions builds desktop packages, an Android APK, and an iOS IPA, then creates a DRAFT release
 #   3. Draft is invisible to the in-game updater (/releases API skips drafts)
 #   4. Edit the draft: change tag to v2.2, set title/notes, then Publish
 #
@@ -66,6 +66,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag_name) || github.sha }}
         submodules: recursive
 
     - name: Prepare Linux
@@ -201,6 +202,7 @@ jobs:
     steps:
     - uses: actions/checkout@v4
       with:
+        ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag_name) || github.sha }}
         submodules: recursive
 
     - name: Validate Gradle Wrapper
@@ -280,11 +282,21 @@ jobs:
         name: release-android
         path: artifacts/bestclient-light-android.apk
 
+  build-ios:
+    name: Build Release (iOS)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-ios-ipa.yml
+    with:
+      source_ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', inputs.tag_name) || github.sha }}
+
   publish:
     name: Publish Release Assets
     needs:
       - build-cmake
       - build-android
+      - build-ios
+    if: ${{ !cancelled() && needs.build-cmake.result == 'success' && needs.build-android.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
     - name: Download release packages
@@ -296,6 +308,10 @@ jobs:
 
     - name: List downloaded release packages
       run: ls -R artifacts
+
+    - name: Report missing iOS asset
+      if: ${{ needs.build-ios.result != 'success' }}
+      run: echo 'iOS build did not succeed; the draft will not include an IPA.' >> "$GITHUB_STEP_SUMMARY"
 
     # Draft so the in-game updater ignores it until you Publish in the GitHub UI.
     # Creating via GITHUB_TOKEN attributes the release to github-actions[bot].
@@ -312,6 +328,7 @@ jobs:
           artifacts/bestclient-light-windows.zip
           artifacts/bestclient-light-macos.dmg
           artifacts/bestclient-light-android.apk
+          ${{ needs.build-ios.result == 'success' && 'artifacts/bestclient-light-ios.ipa' || '' }}
 
     - name: Create or update release manually
       if: github.event_name == 'workflow_dispatch'
@@ -326,3 +343,4 @@ jobs:
           artifacts/bestclient-light-windows.zip
           artifacts/bestclient-light-macos.dmg
           artifacts/bestclient-light-android.apk
+          ${{ needs.build-ios.result == 'success' && 'artifacts/bestclient-light-ios.ipa' || '' }}

@@ -1,0 +1,62 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-ios-ipa.yml'
+      - 'scripts/ios/**'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build iOS arm64 IPA
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    env:
+      CARGO_HTTP_MULTIPLEXING: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Prepare Xcode and Rust
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          rustup target add aarch64-apple-ios
+      - name: Build arm64 device app
+        run: bash scripts/ios/cmake_ios.sh device BestClientLight fun.bestclient.light.ios Release build-ios-device
+      - name: Package and verify IPA
+        shell: bash
+        run: |
+          mkdir -p Payload artifacts
+          ditto build-ios-device/Release-iphoneos/BestClientLight.app Payload/BestClientLight.app
+          app=Payload/BestClientLight.app
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = fun.bestclient.light.ios
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          test "$executable" = BestClientLight
+          test -x "$app/$executable"
+          xcrun lipo "$app/$executable" -verify_arch arm64
+          xcrun vtool -show-build "$app/$executable" | tee ios-build-info.txt
+          grep -Ei '^[[:space:]]*platform[[:space:]]+(ios|2)[[:space:]]*$' ios-build-info.txt
+          zip -qry artifacts/bestclient-light-ios.ipa Payload
+          unzip -tq artifacts/bestclient-light-ios.ipa
+          shasum -a 256 artifacts/bestclient-light-ios.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: artifacts/bestclient-light-ios.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
